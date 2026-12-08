@@ -1,0 +1,6 @@
+build/
+*.apk
+_tools/
+*.keystore
+keystore.pass
+tvcast-test.properties

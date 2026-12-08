@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<!-- 1920 px de largura: o YouTube escolhe a qualidade pelo tamanho do player; sem isso a TV Box
+     (densidade 1.5-2x) vira ~960x540 e o vídeo cai para 480p -->
+<meta name="viewport" content="width=1920">
+<title>TV Cast</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #0d0e13; color: #ececf1; font-family: Roboto, "Segoe UI", Arial, sans-serif; }
+  #wrap { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; visibility: hidden; }
+  #player, #wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #idle { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex;
+    align-items: center; justify-content: center;
+    background: radial-gradient(circle at 20% 15%, #2a1418 0%, #0d0e13 55%); }
+  .box { display: flex; align-items: center; width: 84vw; }
+  .left { flex: 1; padding-right: 5vw; }
+  .brand { display: flex; align-items: center; font-size: 3.4vw; font-weight: 700; margin-bottom: 3vw; }
+  .logo { width: 4.4vw; height: 3.2vw; background: #e62e2e; border-radius: .7vw; margin-right: 1.4vw; position: relative; }
+  .logo:after { content: ""; position: absolute; left: 1.75vw; top: .85vw; border-style: solid;
+    border-width: .75vw 0 .75vw 1.25vw; border-color: transparent transparent transparent #fff; }
+  .step { font-size: 1.9vw; color: #a9abb8; margin: 1.3vw 0; }
+  .step b { color: #ececf1; font-weight: 600; }
+  .num { display: inline-block; width: 2.6vw; height: 2.6vw; line-height: 2.6vw; text-align: center; border-radius: 50%;
+    background: #23252f; color: #fff; font-size: 1.5vw; margin-right: 1vw; vertical-align: middle; }
+  #addr { display: inline-block; font-size: 3.6vw; font-weight: 700; color: #fff; background: #e62e2e;
+    padding: .6vw 1.8vw; border-radius: 1vw; margin: .6vw 0 0 3.6vw; letter-spacing: .05vw; }
+  #qrbox { background: #fff; padding: 1.4vw; border-radius: 1.4vw; }
+  #qr { width: 18vw; height: 18vw; }
+  #qr img, #qr canvas { width: 18vw !important; height: 18vw !important; }
+  .qrcap { text-align: center; color: #a9abb8; font-size: 1.3vw; margin-top: 1vw; }
+  .yt { margin-top: 2.2vw; padding: 1.3vw 1.6vw; border: .15vw solid #2c2e3a; border-radius: 1.2vw;
+    font-size: 1.6vw; color: #a9abb8; background: rgba(255, 255, 255, .03); }
+  .yt b { color: #ececf1; }
+  .ytt { font-size: 1.3vw; text-transform: uppercase; letter-spacing: .12vw; color: #e62e2e; margin-bottom: .5vw; font-weight: 700; }
+  #codebox { margin-top: .8vw; font-size: 1.4vw; }
+  #tvcode { font-size: 2.6vw; font-weight: 700; color: #fff; letter-spacing: .2vw; margin-top: .3vw; }
+  #msg { margin-top: 2.4vw; font-size: 1.7vw; color: #ffb3b3; min-height: 2vw; }
+  #osd { position: absolute; left: 50%; bottom: 7vh; transform: translateX(-50%); -webkit-transform: translateX(-50%);
+    background: rgba(15, 15, 20, .85); color: #fff; font-size: 2vw; padding: 1vw 2.4vw; border-radius: 3vw;
+    opacity: 0; transition: opacity .3s; -webkit-transition: opacity .3s; max-width: 80vw;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="player"></div></div>
+
+<div id="idle">
+  <div class="box">
+    <div class="left">
+      <div class="brand"><div class="logo"></div>TV Cast</div>
+      <div class="step"><span class="num">1</span>Deixe o celular no <b>mesmo Wi-Fi</b> desta TV Box</div>
+      <div class="step"><span class="num">2</span>Abra no navegador do celular (ou leia o QR code):</div>
+      <div id="addr">{{URL}}</div>
+      <div class="step"><span class="num">3</span>No YouTube toque em <b>Compartilhar &rarr; Copiar link</b>, cole lá e toque em <b>Tocar na TV</b></div>
+      <div class="yt">
+        <div class="ytt">Ou direto pelo app do YouTube</div>
+        Toque no ícone <b>Transmitir</b> e escolha <b>TV Cast</b>.
+        <div id="codebox">Não apareceu? No YouTube: <b>Configurações &rarr; Assistir na TV &rarr; Inserir código de TV</b>
+          <div id="tvcode">…</div></div>
+      </div>
+      <div id="msg"></div>
+    </div>
+    <div id="qrwrap">
+      <div id="qrbox"><div id="qr"></div></div>
+      <div class="qrcap">Aponte a câmera do celular</div>
+    </div>
+  </div>
+</div>
+
+<div id="osd"></div>
+
+<script>
+var ADDR = '{{URL}}';
+var player = null, playerReady = false, pendingArgs = null, playing = false;
+var curId = '', curList = '';
+
+function el(id) { return document.getElementById(id); }
+function A() { return window.Android || null; }
+function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function fmt(s) { s = Math.floor(s || 0); var m = Math.floor(s / 60), x = s % 60; return m + ':' + (x < 10 ? '0' : '') + x; }
+
+var osdTimer = null;
+function osd(html) {
+  var o = el('osd'); o.innerHTML = html; o.style.opacity = 1;
+  clearTimeout(osdTimer); osdTimer = setTimeout(function () { o.style.opacity = 0; }, 2000);
+}
+
+function showPlayer(on) {
+  playing = on;
+  el('wrap').style.visibility = on ? 'visible' : 'hidden';
+  el('idle').style.display = on ? 'none' : 'flex';
+}
+
+// ---------- QR code e endereço ----------
+var qrObj = null;
+function drawQr() {
+  if (!window.QRCode) { el('qrwrap').style.display = 'none'; return; }
+  el('qrwrap').style.display = '';
+  el('qr').innerHTML = '';
+  qrObj = new QRCode(el('qr'), { text: ADDR, width: 256, height: 256, correctLevel: QRCode.CorrectLevel.M });
+}
+function refreshAddr() {
+  var a = A(); if (!a) return;
+  var addr = a.getAddr();
+  if (addr && addr !== ADDR) { ADDR = addr; el('addr').innerHTML = esc(addr); drawQr(); }
+}
+setInterval(refreshAddr, 15000);
+
+// código "Inserir código de TV" do app do YouTube (renovado pelo app a cada 5 min)
+function refreshCode() {
+  var a = A(); if (!a || !a.getTvCode) return;
+  var c = a.getTvCode();
+  el('codebox').style.display = c ? '' : 'none';
+  if (c) el('tvcode').innerHTML = esc(c);
+}
+setInterval(refreshCode, 5000); setTimeout(refreshCode, 1500);
+
+function tvOsd(text) { osd(esc(text)); }
+
+// ---------- YouTube IFrame API ----------
+window.onYouTubeIframeAPIReady = function () { var a = A(); if (a) a.onReady(); };
+
+function playerVars(start) {
+  return { autoplay: 1, controls: 1, rel: 0, playsinline: 1, iv_load_policy: 3, fs: 0, start: start || 0 };
+}
+
+function tvPlay(id, list, start, title) {
+  curId = id || ''; curList = list || '';
+  el('msg').innerHTML = '';
+  showPlayer(true);
+  osd('&#9654; ' + esc(title || 'Carregando…'));
+  if (!player) {
+    var vars = playerVars(start);
+    var opts = { width: '100%', height: '100%', playerVars: vars,
+      events: { onReady: onPlayerReady, onStateChange: onPlayerState, onError: onPlayerError } };
+    if (id) opts.videoId = id; else { vars.listType = 'playlist'; vars.list = list; }
+    player = new YT.Player('player', opts);
+    return;
+  }
+  if (!playerReady) { pendingArgs = [id, list, start]; return; }
+  load(id, list, start);
+}
+
+function load(id, list, start) {
+  if (id) player.loadVideoById({ videoId: id, startSeconds: start || 0 });
+  else player.loadPlaylist({ listType: 'playlist', list: list });
+}
+
+function onPlayerReady(e) {
+  playerReady = true;
+  if (pendingArgs) { var p = pendingArgs; pendingArgs = null; load(p[0], p[1], p[2]); }
+  else e.target.playVideo();
+}
+
+function onPlayerState(e) {
+  if (e.data === 0 && playing) {
+    if (curList && player.getPlaylist) {
+      var pl = player.getPlaylist();
+      if (pl && player.getPlaylistIndex() < pl.length - 1) return;
+    }
+    var a = A(); if (a) a.onEnded();
+  }
+}
+
+function onPlayerError(e) { var a = A(); if (a) a.onError(e.data); }
+
+function tvIdle(msg) {
+  if (player && playerReady) { try { player.stopVideo(); } catch (x) {} }
+  curId = ''; curList = '';
+  showPlayer(false);
+  el('msg').innerHTML = msg ? esc(msg) : '';
+}
+
+function tvCmd(c, n) {
+  if (!player || !playerReady || !playing) return;
+  var st = player.getPlayerState();
+  if (c === 'toggle') c = (st === 1 || st === 3) ? 'pause' : 'resume';
+  if (c === 'pause') { player.pauseVideo(); osd('&#10074;&#10074; Pausado'); }
+  else if (c === 'resume') { player.playVideo(); osd('&#9654; Reproduzindo'); }
+  else if (c === 'seek') {
+    var t = Math.max(0, (player.getCurrentTime() || 0) + n);
+    player.seekTo(t, true);
+    osd((n > 0 ? '&#187; +' + n : '&#171; ' + n) + 's &nbsp; ' + fmt(t) + ' / ' + fmt(player.getDuration()));
+  }
+  else if (c === 'seekto') { player.seekTo(n, true); osd('&#187; ' + fmt(n)); }
+}
+
+// ---------- estado -> Android (a cada 1s) ----------
+setInterval(function () {
+  var a = A(); if (!a) return;
+  var s = { state: 'idle', time: 0, dur: 0, title: '', id: curId };
+  if (playing && player && playerReady) {
+    try {
+      var st = player.getPlayerState();
+      s.state = st === 1 ? 'playing' : st === 2 ? 'paused' : st === 3 ? 'buffering' : st === 0 ? 'ended' : 'loading';
+      s.time = player.getCurrentTime() || 0;
+      s.dur = player.getDuration() || 0;
+      var d = player.getVideoData ? player.getVideoData() : null;
+      if (d) { s.title = d.title || ''; if (d.video_id) s.id = d.video_id; }
+    } catch (x) {}
+  }
+  a.onState(JSON.stringify(s));
+}, 1000);
+
+function addScript(src, onload, onerror) {
+  var s = document.createElement('script');
+  s.src = src; s.onload = onload || null; s.onerror = onerror || null;
+  document.head.appendChild(s);
+}
+
+addScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js', drawQr,
+  function () { el('qrwrap').style.display = 'none'; });
+addScript('https://www.youtube.com/iframe_api', null, function () {
+  el('msg').innerHTML = 'Sem acesso ao YouTube. Verifique a internet da TV Box.';
+  setTimeout(function () { location.reload(); }, 10000);
+});
+</script>
+</body>
+</html>
