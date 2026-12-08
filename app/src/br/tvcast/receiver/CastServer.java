@@ -151,6 +151,10 @@ final class CastServer extends Thread {
         switch (c) {
             case "volup": case "voldown": case "mute":
                 Hub.volume(c); break;
+            case "codec":
+                final boolean on = !"auto".equals(q.get("q"));
+                Hub.main.post(() -> Hub.setH264(on));
+                break;
             case "quality":
                 final String level = q.get("q") == null ? "" : q.get("q");
                 Hub.main.post(() -> Hub.setQuality(level));

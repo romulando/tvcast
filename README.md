@@ -77,10 +77,13 @@ o app do YouTube fechar sozinho). Atualize o "Android System WebView" e tente de
 
 **Alguns vídeos abrem em "modo alternativo".**
 Alguns vídeos (principalmente clipes de música) não permitem o player incorporado. Nesses casos o
-TV Cast abre o vídeo pelo site do YouTube automaticamente.
+TV Cast abre o vídeo pelo site do YouTube, em tela cheia, e o controle remoto continua funcionando
+(OK pausa, ◀ ▶ voltam/avançam, Voltar sai).
 
-**Travou em 1080p.**
-TV Box mais antigas podem não aguentar resolução alta. Escolha **720p** na página do celular.
+**O vídeo está travando.**
+TV Box simples sofrem com vídeo pesado. Por padrão o TV Cast já usa **720p** e o **Modo leve (H.264)**,
+que faz o vídeo ser decodificado pelo chip de vídeo da TV Box. Se ainda travar, escolha **480p** na
+página do celular. Se a imagem ficar ruim em algum vídeo, desligue o Modo leve.
 
 **"TV Cast" não aparece no botão Transmitir.**
 Use o **código de TV** (jeito 1). Alguns roteadores bloqueiam a descoberta automática na rede. Também

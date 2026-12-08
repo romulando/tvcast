@@ -39,7 +39,10 @@ final class Hub {
     static final String[] QUALITIES = { "auto", "hd2160", "hd1440", "hd1080", "hd720", "large", "medium", "small" };
     private static final String PREFS = "tvcast";
     /** Preferência de qualidade (lida pelo script injetado no player, de qualquer thread). */
-    static volatile String quality = "hd1080";
+    static volatile String quality = "hd720";
+    /** Modo leve: força H.264 (decodificado por hardware nas TV Box). Lido de qualquer thread. */
+    static volatile boolean h264 = true;
+    static int lastError;
     static JSONArray qualityLevels = new JSONArray();
     static String curQuality = "";
 
@@ -57,7 +60,9 @@ final class Hub {
     static synchronized void init(Context c) {
         if (app == null) {
             app = c.getApplicationContext();
-            quality = prefs().getString("quality", "hd1080");
+            // chave nova: 720p passa a ser o padrão também para quem já usava a v1.2
+            quality = prefs().getString("quality.v2", "hd720");
+            h264 = prefs().getBoolean("h264", true);
         }
         if (server == null) {
             server = new CastServer();
@@ -104,6 +109,7 @@ final class Hub {
 
     static void playNow(Item it) {
         if (!it.fromCast) { castIds.clear(); castIndex = -1; castList = ""; }
+        lastError = 0;
         current = it;
         message = "";
         lastTv = new JSONObject();
@@ -173,9 +179,22 @@ final class Hub {
         for (String ok : QUALITIES) {
             if (ok.equals(q)) {
                 quality = q;
-                prefs().edit().putString("quality", q).apply();
+                prefs().edit().putString("quality.v2", q).apply();
                 break;
             }
+        }
+        rebuild();
+    }
+
+    /** Liga/desliga o Modo leve (H.264) e recarrega o player para valer na hora. */
+    static void setH264(boolean on) {
+        if (on == h264) return;
+        h264 = on;
+        prefs().edit().putBoolean("h264", on).apply();
+        if (activity != null) {
+            Item it = current;
+            if (it != null) it.start = (int) lastTv.optDouble("time", it.start);
+            activity.reloadPlayer(it);
         }
         rebuild();
     }
@@ -231,10 +250,14 @@ final class Hub {
     static void onError(int code) {
         Item it = current;
         if (it == null) return;
+        lastError = code;
+        LOG.d("erro do player " + code + " no vídeo " + it.id);
         boolean blocked = code != 2 && code != 100; // 101/150/152/153 = embed bloqueado; 5 = player HTML5
         if (blocked && it.id != null && !it.triedFallback && activity != null) {
             it.triedFallback = true;
-            message = "Este vídeo não abre no player incorporado; abrindo pelo site do YouTube…";
+            message = (code == 101 || code == 150
+                    ? "Este vídeo não permite o player incorporado"
+                    : "O player incorporado falhou") + " (erro " + code + "); abrindo pelo site do YouTube…";
             activity.openFallback(it);
             rebuild();
             return;
@@ -405,6 +428,8 @@ final class Hub {
             o.put("tvCode", tvCode);
             o.put("castSender", castSender);
             o.put("fromCast", active && current.fromCast);
+            o.put("h264", h264);
+            o.put("lastError", active ? lastError : 0);
             status = o.toString();
         } catch (JSONException ignored) { }
     }

@@ -37,20 +37,49 @@ public class MainActivity extends Activity {
     WebView web;
     boolean ready, fallback, visible;
 
-    /** Injetado na página do YouTube (modo alternativo) para tela cheia e para informar o estado. */
+    /**
+     * Modo alternativo (m.youtube.com, para vídeos que bloqueiam o player incorporado):
+     * põe o vídeo em tela cheia por cima da página, dá play sozinho e informa o estado ao app.
+     * O controle remoto age direto no <video> (ver cmd()).
+     */
     private static final String FALLBACK_JS =
             "(function(){if(window.__tvc)return;window.__tvc=1;"
-            + "var st=document.createElement('style');st.textContent='video{position:fixed!important;top:0!important;left:0!important;"
-            + "width:100vw!important;height:100vh!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important}"
-            + "html,body{overflow:hidden!important;background:#000!important}';document.documentElement.appendChild(st);"
-            + "var started=false,endSent=false;"
-            + "setInterval(function(){var v=document.querySelector('video');if(!v||!window.Android)return;"
-            + "var ad=!!document.querySelector('.ad-showing,.ad-interrupting');"
-            + "if(!started&&v.readyState>0){started=true;try{v.play();}catch(e){}}"
+            + "function css(){if(document.getElementById('__tvcss'))return;var st=document.createElement('style');st.id='__tvcss';"
+            + "st.textContent='html,body{overflow:hidden!important;background:#000!important}"
+            + ".tvc-full{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;"
+            + "max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;transform:none!important;"
+            + "z-index:2147483646!important;background:#000!important}"
+            + "video.tvc-full{object-fit:contain!important;z-index:2147483647!important}"
+            + "ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,.mobile-topbar-header,ytm-companion-slot,.ytp-unmute{display:none!important}';"
+            + "(document.head||document.documentElement).appendChild(st);}"
+            + "function full(v){var p=v.parentElement;while(p&&p!==document.body&&p!==document.documentElement){"
+            + "p.style.transform='none';p=p.parentElement;}v.classList.add('tvc-full');"
+            + "var pl=document.querySelector('#movie_player,.html5-video-player');if(pl)pl.classList.add('tvc-full');}"
+            + "var started=false,endSent=false,clicks=0;"
+            + "setInterval(function(){if(!window.Android)return;css();var v=document.querySelector('video');"
+            + "if(!v){var b=document.querySelector('.ytp-large-play-button,.ytm-autonav-play-button,button.ytp-play-button');"
+            + "if(b&&clicks++<5)b.click();return;}"
+            + "full(v);var ad=!!document.querySelector('.ad-showing,.ad-interrupting');"
+            + "if(!started){if(v.paused){try{var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}}if(!v.paused)started=true;}"
             + "var m=location.href.match(/[?&]v=([A-Za-z0-9_-]{11})/);"
             + "Android.onState(JSON.stringify({state:ad?'buffering':(v.paused?'paused':'playing'),time:ad?0:v.currentTime,dur:ad?0:(v.duration||0),"
             + "title:document.title.replace(/ - YouTube$/,''),id:m?m[1]:''}));"
             + "if(v.ended&&!ad&&!endSent){endSent=true;Android.onEnded();}},1000);})();";
+
+    /**
+     * "Modo leve": faz o YouTube achar que o aparelho não toca VP8/VP9/AV1, então ele entrega H.264,
+     * que essas TV Box decodificam no chip de vídeo (hardware). Precisa rodar antes do player.
+     */
+    static final String H264_JS =
+            "(function(){if(window.__tvh)return;window.__tvh=1;var bad=/vp0?8|vp0?9|av01/i;"
+            + "try{var M=window.MediaSource;if(M&&M.isTypeSupported){var o=M.isTypeSupported;"
+            + "M.isTypeSupported=function(t){return bad.test(t)?false:o.call(M,t);};}}catch(e){}"
+            + "try{var P=HTMLMediaElement.prototype,c=P.canPlayType;"
+            + "P.canPlayType=function(t){return bad.test(t)?'':c.call(this,t);};}catch(e){}"
+            + "try{var mc=navigator.mediaCapabilities;if(mc&&mc.decodingInfo){var d=mc.decodingInfo.bind(mc);"
+            + "mc.decodingInfo=function(cfg){var ct=(cfg&&cfg.video&&cfg.video.contentType)||'';"
+            + "if(bad.test(ct))return Promise.resolve({supported:false,smooth:false,powerEfficient:false});return d(cfg);};}}catch(e){}"
+            + "})();";
 
     /**
      * Roda DENTRO do player do YouTube (iframe do embed, ou página m.youtube.com no modo alternativo).
@@ -77,6 +106,7 @@ public class MainActivity extends Activity {
             + "}catch(e){}},1500);})();";
 
     private static final Pattern EMBED = Pattern.compile("^https://www\\.youtube(-nocookie)?\\.com/embed/");
+    private static final Pattern WATCH = Pattern.compile("^https://(m|www)\\.youtube\\.com/watch");
     private String userAgent;
 
     @Override
@@ -110,15 +140,24 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 if (fallback && url != null && url.contains("youtube.com/watch")) {
+                    // reforço: se a injeção no HTML não pegou, injeta depois de carregar
                     v.evaluateJavascript(FALLBACK_JS + QUALITY_JS, null);
+                    v.requestFocus();
                 }
             }
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                if (!"GET".equalsIgnoreCase(req.getMethod())) return null;
                 String url = req.getUrl().toString();
-                if (!"GET".equalsIgnoreCase(req.getMethod()) || !EMBED.matcher(url).find()) return null;
-                return fetchEmbed(url, req.getRequestHeaders());
+                String h264 = Hub.h264 ? H264_JS : "";
+                if (EMBED.matcher(url).find()) {
+                    return fetchAndInject(url, req.getRequestHeaders(), h264 + QUALITY_JS);
+                }
+                if (fallback && req.isForMainFrame() && WATCH.matcher(url).find()) {
+                    return fetchAndInject(url, req.getRequestHeaders(), h264 + QUALITY_JS + FALLBACK_JS);
+                }
+                return null;
             }
         });
         setContentView(web);
@@ -193,8 +232,8 @@ public class MainActivity extends Activity {
 
     void cmd(String c, double n) {
         js("(function(c,n){if(window.tvCmd){tvCmd(c,n);return;}var v=document.querySelector('video');if(!v)return;"
-                + "if(c=='toggle'){if(v.paused)v.play();else v.pause();}else if(c=='pause'){v.pause();}"
-                + "else if(c=='resume'){v.play();}else if(c=='seek'){v.currentTime=Math.max(0,v.currentTime+n);}"
+                + "var P=function(){try{var r=v.play();if(r&&r.catch)r.catch(function(){});}catch(e){}};if(c=='toggle'){if(v.paused)P();else v.pause();}else if(c=='pause'){v.pause();}"
+                + "else if(c=='resume'){P();}else if(c=='seek'){v.currentTime=Math.max(0,v.currentTime+n);}"
                 + "else if(c=='seekto'){v.currentTime=n;}})(" + q(c) + "," + n + ")");
     }
 
@@ -207,15 +246,23 @@ public class MainActivity extends Activity {
         fallback = true;
         ready = false;
         String url = "https://m.youtube.com/watch?v=" + it.id + (it.start > 0 ? "&t=" + it.start + "s" : "");
+        Hub.LOG.d("modo alternativo: " + url);
         web.loadUrl(url);
+        web.requestFocus();
+    }
+
+    /** Recarrega a tela e o player (ex.: trocou o Modo leve), continuando do mesmo ponto. */
+    void reloadPlayer(Item it) {
+        pending = it;
+        loadTv();
     }
 
     /**
-     * Baixa o HTML do player incorporado e injeta {@link #QUALITY_JS} nele. Qualquer falha devolve
-     * null, e o WebView carrega o embed normalmente (só sem o controle de qualidade).
-     * Roda numa thread de rede do WebView, não na principal.
+     * Baixa um HTML do YouTube (player incorporado ou página do modo alternativo) e injeta scripts
+     * no início do <head>, antes dos scripts do YouTube. Qualquer falha devolve null, e o WebView
+     * carrega a página normalmente (só sem os ajustes). Roda numa thread de rede do WebView.
      */
-    private WebResourceResponse fetchEmbed(String url, Map<String, String> reqHeaders) {
+    private WebResourceResponse fetchAndInject(String url, Map<String, String> reqHeaders, String scripts) {
         HttpURLConnection con = null;
         try {
             con = (HttpURLConnection) new URL(url).openConnection();
@@ -258,7 +305,7 @@ public class MainActivity extends Activity {
                 headers.put(k, join(h.getValue()));
             }
 
-            String tag = "<script>" + QUALITY_JS + "</script>";
+            String tag = "<script>" + scripts + "</script>";
             int head = html.indexOf("<head");
             int end = head >= 0 ? html.indexOf('>', head) : -1;
             html = end >= 0 ? html.substring(0, end + 1) + tag + html.substring(end + 1) : tag + html;
