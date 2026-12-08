@@ -4,3 +4,4 @@ _tools/
 *.keystore
 keystore.pass
 tvcast-test.properties
+*.idsig
