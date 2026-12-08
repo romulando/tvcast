@@ -320,8 +320,7 @@ final class Lounge {
                 break;
             case "remoteConnected":
                 log.d("lounge: conectado " + p.optString("name"));
-                ctl.castSenderConnected(p.optString("name", "Celular"));
-                sendFullState();
+                senderConnected(p.optString("name", "Celular"));
                 break;
             case "remoteDisconnected":
                 log.d("lounge: desconectado " + p.optString("name"));
@@ -375,6 +374,20 @@ final class Lounge {
         }
     }
 
+    private String lastSender = "";
+    private long lastSenderAt;
+
+    /** O YouTube avisa a conexão duas vezes (loungeStatus + remoteConnected): avisa a TV só uma. */
+    private void senderConnected(String name) {
+        long now = System.currentTimeMillis();
+        boolean dup = name.equals(lastSender) && now - lastSenderAt < 5000;
+        lastSender = name;
+        lastSenderAt = now;
+        if (dup) return;
+        ctl.castSenderConnected(name);
+        sendFullState();
+    }
+
     private void onLoungeStatus(JSONObject p) {
         try {
             JSONArray devices = new JSONArray(p.optString("devices", "[]"));
@@ -391,8 +404,7 @@ final class Lounge {
             remotes.addAll(now);
             if (newName != null) {
                 log.d("lounge: celular conectado: " + newName);
-                ctl.castSenderConnected(newName);
-                sendFullState();
+                senderConnected(newName);
             }
         } catch (JSONException ignored) { }
     }
